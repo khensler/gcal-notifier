@@ -1,0 +1,41 @@
+<Window x:Class="GmailCalendarNotifier.MessageDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindow}"
+        Title="Gmail Calendar Notifier"
+        SizeToContent="WidthAndHeight"
+        MinWidth="380" MaxWidth="540"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="False">
+
+    <Grid Margin="24,24,24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <Border x:Name="IconBadge" Grid.Row="0" Grid.Column="0"
+                Width="36" Height="36" CornerRadius="18" VerticalAlignment="Top"
+                Background="{DynamicResource SurfaceAltBrush}">
+            <TextBlock x:Name="IconText" Text="i" FontSize="19" FontWeight="Bold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource AccentBrush}"/>
+        </Border>
+
+        <StackPanel Grid.Row="0" Grid.Column="1" Margin="16,0,0,0">
+            <TextBlock x:Name="CaptionText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="MessageText" Margin="0,6,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+        </StackPanel>
+
+        <Button Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                Content="OK" Style="{StaticResource AccentButton}"
+                MinWidth="92" HorizontalAlignment="Right" Margin="0,22,0,0"
+                IsDefault="True" IsCancel="True" Click="Ok_Click"/>
+    </Grid>
+</Window>

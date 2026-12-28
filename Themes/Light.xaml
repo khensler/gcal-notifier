@@ -1,0 +1,32 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Paleta CLARA. Las mismas claves existen en Dark.xaml; ThemeManager intercambia
+         esta hoja en tiempo de ejecución (siempre es MergedDictionaries[0] de la app). -->
+
+    <SolidColorBrush x:Key="WindowBrush"          Color="#FFF5F6F8"/>
+    <SolidColorBrush x:Key="SurfaceBrush"         Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="SurfaceAltBrush"      Color="#FFF0F2F5"/>
+    <SolidColorBrush x:Key="SurfaceHoverBrush"    Color="#FFE8EBEF"/>
+    <SolidColorBrush x:Key="SurfacePressedBrush"  Color="#FFDDE1E7"/>
+    <SolidColorBrush x:Key="InputBrush"           Color="#FFFFFFFF"/>
+
+    <SolidColorBrush x:Key="BorderSubtleBrush"    Color="#FFE3E5E8"/>
+    <SolidColorBrush x:Key="BorderStrongBrush"    Color="#FFC9CDD3"/>
+
+    <SolidColorBrush x:Key="TextBrush"            Color="#FF1B1D21"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush"   Color="#FF5B6270"/>
+    <SolidColorBrush x:Key="TextDisabledBrush"    Color="#FF9AA0AB"/>
+
+    <SolidColorBrush x:Key="AccentBrush"          Color="#FF2B7DE9"/>
+    <SolidColorBrush x:Key="AccentHoverBrush"     Color="#FF1F6FD6"/>
+    <SolidColorBrush x:Key="AccentPressedBrush"   Color="#FF1A5FBA"/>
+    <SolidColorBrush x:Key="AccentTextBrush"      Color="#FFFFFFFF"/>
+    <SolidColorBrush x:Key="AccentSubtleBrush"    Color="#FFE6F0FD"/>
+
+    <SolidColorBrush x:Key="DangerBrush"          Color="#FFD13438"/>
+    <SolidColorBrush x:Key="SuccessBrush"         Color="#FF1E8E3E"/>
+    <SolidColorBrush x:Key="WarningBrush"         Color="#FFB45309"/>
+
+    <SolidColorBrush x:Key="ScrollThumbBrush"      Color="#FFC5C9D0"/>
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#FFA3A9B3"/>
+</ResourceDictionary>
