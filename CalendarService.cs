@@ -6,10 +6,6 @@ using Ical.Net.DataTypes;
 
 namespace GmailCalendarNotifier;
 
-/// <summary>
-/// Reads upcoming events from Google Calendar. In built-in (Thunderbird) mode it uses CalDAV +
-/// Ical.Net; in custom-OAuth-client mode it uses the Calendar REST API.
-/// </summary>
 public class CalendarService
 {
     private readonly AppSettings _settings;
@@ -22,10 +18,6 @@ public class CalendarService
         _oauth = oauth;
     }
 
-    /// <summary>
-    /// Fetch every reminder whose occurrence starts within [now - grace, now + lookaheadHours].
-    /// Throws on auth/network failure.
-    /// </summary>
     public async Task<List<ReminderItem>> FetchRemindersAsync(int lookaheadHours = 26, CancellationToken ct = default)
     {
         return _settings.UseCustomOAuthClient
@@ -33,22 +25,67 @@ public class CalendarService
             : await FetchViaCaldavAsync(lookaheadHours, ct);
     }
 
-    // ---------- CalDAV path (built-in Thunderbird client) ----------
+    public async Task<List<(string Id, string Name)>> ListCalendarsAsync(CancellationToken ct = default)
+    {
+        if (_settings.UseCustomOAuthClient)
+        {
+            var list = await GetRestCalendarsAsync(ct);
+            return list.Select(t => (t.Id, t.Name)).ToList();
+        }
+
+        var token = await _oauth.GetAccessTokenAsync(ct);
+        var dav = await CaldavClient.ListCalendarsAsync(token, ct);
+        return dav.Select(t => (t.Id, t.DisplayName)).ToList();
+    }
+
+    // ---------- CalDAV path ----------
 
     private async Task<List<ReminderItem>> FetchViaCaldavAsync(int lookaheadHours, CancellationToken ct)
     {
         var token = await _oauth.GetAccessTokenAsync(ct);
-        var calendarId = await CaldavClient.GetPrimaryCalendarIdAsync(token, ct);
-        RememberAccount(calendarId);
+        var calendars = await CaldavClient.ListCalendarsAsync(token, ct);
+
+        try
+        {
+            var primaryId = await CaldavClient.GetPrimaryCalendarIdAsync(token, ct);
+            RememberAccount(primaryId);
+        }
+        catch (Exception ex) { Log.Exception("GetPrimaryCalendarId", ex); }
 
         var now = DateTime.Now;
-        var vcals = await CaldavClient.ReportEventsAsync(
-            token, calendarId, now.AddHours(-2).ToUniversalTime(), now.AddHours(lookaheadHours).ToUniversalTime(), ct);
+        var windowStart = now.AddHours(-2).ToUniversalTime();
+        var windowEnd = now.AddHours(lookaheadHours).ToUniversalTime();
 
-        return ParseVCalendars(vcals, now, lookaheadHours, calendarId);
+        var results = new List<ReminderItem>();
+        var seen = new HashSet<string>();
+
+        foreach (var (calendarId, displayName) in calendars)
+        {
+            if (!_settings.IsCalendarEnabled(calendarId))
+            {
+                Log.Write($"CalDAV: skipping calendar '{displayName}' (disabled in settings).");
+                continue;
+            }
+
+            try
+            {
+                var vcals = await CaldavClient.ReportEventsAsync(token, calendarId, windowStart, windowEnd, ct);
+                Log.Write($"CalDAV: calendar '{displayName}' (id='{calendarId}') returned {vcals.Count} vcalendar string(s).");
+
+                var parsed = ParseVCalendars(vcals, now, lookaheadHours, calendarId, displayName);
+                Log.Write($"CalDAV: calendar '{displayName}' → {parsed.Count} item(s) emitted.");
+
+                foreach (var item in parsed)
+                    if (seen.Add(item.Key)) results.Add(item);
+            }
+            catch (Exception ex) { Log.Exception($"CaldavReport({displayName})", ex); }
+        }
+
+        Log.Write($"CalDAV: fetched {results.Count} item(s) across {calendars.Count} calendar(s).");
+        return results;
     }
 
-    // ---------- REST path (user's own OAuth client) ----------
+    // ---------- REST path ----------
 
     private async Task<List<ReminderItem>> FetchViaRestAsync(int lookaheadHours, CancellationToken ct)
     {
@@ -57,12 +94,14 @@ public class CalendarService
         var timeMin = now.AddHours(-2).ToUniversalTime();
         var timeMax = now.AddHours(lookaheadHours).ToUniversalTime();
 
-        var calendarIds = await GetRestCalendarIdsAsync(token, ct);
-        if (calendarIds.Contains("primary")) RememberAccount("primary");
+        var calendars = await GetRestCalendarsAsync(ct);
+        if (calendars.Any(c => c.Id == "primary")) RememberAccount("primary");
 
         var results = new List<ReminderItem>();
-        foreach (var calId in calendarIds)
+        foreach (var (calId, calName, calDefaults) in calendars)
         {
+            if (!_settings.IsCalendarEnabled(calId)) continue;
+
             var url =
                 $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(calId)}/events" +
                 $"?singleEvents=true&orderBy=startTime&showDeleted=false&maxResults=250" +
@@ -71,17 +110,27 @@ public class CalendarService
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.Authorization = new("Bearer", token);
             using var resp = await Http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) continue;
+            if (!resp.IsSuccessStatusCode)
+            {
+                Log.Write($"REST: calendar '{calName}' returned HTTP {(int)resp.StatusCode}.");
+                continue;
+            }
 
-            results.AddRange(ParseRestEvents(await resp.Content.ReadAsStringAsync(ct), now));
+            var parsed = ParseRestEvents(await resp.Content.ReadAsStringAsync(ct), now, calId, calName, calDefaults);
+            Log.Write($"REST: calendar '{calName}' → {parsed.Count} item(s) emitted.");
+            results.AddRange(parsed);
         }
         return results;
     }
 
-    /// <summary>Parse one events.list JSON payload into reminders (REST path). Testable in isolation.</summary>
-    public List<ReminderItem> ParseRestEvents(string json, DateTime now)
+    public List<ReminderItem> ParseRestEvents(string json, DateTime now,
+        string calendarId = "", string calendarName = "",
+        List<int>? calendarDefaultLeads = null)
     {
+        var calendarDefaults = calendarDefaultLeads ?? new List<int>();
         var results = new List<ReminderItem>();
+        var calendarSound = _settings.CalendarSoundOrEmpty(calendarId);
+
         using var doc = JsonDocument.Parse(json);
         if (!doc.RootElement.TryGetProperty("items", out var items)) return results;
 
@@ -89,52 +138,169 @@ public class CalendarService
         {
             if (RestStr(ev, "status") == "cancelled") continue;
             if (!ev.TryGetProperty("start", out var start)) continue;
-            if (!start.TryGetProperty("dateTime", out var startDt)) continue; // skip all-day
-            if (!DateTimeOffset.TryParse(startDt.GetString(), out var startOffset)) continue;
 
-            DateTime startLocal = startOffset.LocalDateTime;
-            DateTime endLocal = startLocal;
-            if (ev.TryGetProperty("end", out var end) &&
-                end.TryGetProperty("dateTime", out var endDt) &&
-                DateTimeOffset.TryParse(endDt.GetString(), out var endOffset))
-                endLocal = endOffset.LocalDateTime;
+            DateTime startLocal;
+            DateTime endLocal;
+            bool isAllDay;
+
+            if (start.TryGetProperty("dateTime", out var startDt))
+            {
+                if (!DateTimeOffset.TryParse(startDt.GetString(), out var startOffset)) continue;
+                startLocal = startOffset.LocalDateTime;
+                endLocal = startLocal;
+                isAllDay = false;
+
+                if (ev.TryGetProperty("end", out var end) &&
+                    end.TryGetProperty("dateTime", out var endDt) &&
+                    DateTimeOffset.TryParse(endDt.GetString(), out var endOffset))
+                    endLocal = endOffset.LocalDateTime;
+            }
+            else if (start.TryGetProperty("date", out var startDate))
+            {
+                if (!DateTime.TryParse(startDate.GetString(), out var d)) continue;
+                startLocal = new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Local);
+                endLocal = startLocal.AddDays(1);
+                isAllDay = true;
+
+                if (ev.TryGetProperty("end", out var end) &&
+                    end.TryGetProperty("date", out var endDate) &&
+                    DateTime.TryParse(endDate.GetString(), out var ed))
+                    endLocal = new DateTime(ed.Year, ed.Month, ed.Day, 0, 0, 0, DateTimeKind.Local);
+            }
+            else continue;
 
             if (endLocal < now) continue;
 
-            results.Add(new ReminderItem
+            var uid = RestStr(ev, "iCalUID");
+            if (string.IsNullOrEmpty(uid)) uid = RestStr(ev, "id");
+
+            var title = string.IsNullOrWhiteSpace(RestStr(ev, "summary")) ? "(No title)" : RestStr(ev, "summary");
+
+            if (isAllDay && _settings.HideBirthdays && LooksLikeBirthday(title))
             {
-                Key = $"{RestStr(ev, "id")}|{startLocal:o}",
-                Title = string.IsNullOrWhiteSpace(RestStr(ev, "summary")) ? "(No title)" : RestStr(ev, "summary"),
-                Location = RestStr(ev, "location"),
-                Description = RestStr(ev, "description"),
-                HtmlLink = RestStr(ev, "htmlLink"),
-                Start = startLocal,
-                End = endLocal,
-                ReminderTime = startLocal.AddMinutes(-RestLeadMinutesFor(ev)),
-            });
+                Log.Write($"REST: skip birthday event '{title}' in '{calendarName}'.");
+                continue;
+            }
+
+            var leads = RestLeadMinutesList(uid, ev, calendarDefaults);
+            var location = RestStr(ev, "location");
+            var description = RestStr(ev, "description");
+            var htmlLink = RestStr(ev, "htmlLink");
+            var recurrence = RestRecurrenceText(ev);
+
+            DateTime anchor = isAllDay
+                ? startLocal.Date.AddHours(_settings.AllDayAnchorHour)
+                : startLocal;
+
+            if (leads.Count == 0)
+            {
+                results.Add(new ReminderItem
+                {
+                    Key = $"{uid}|{startLocal:o}|-1",
+                    Uid = uid,
+                    CalendarId = calendarId,
+                    CalendarName = calendarName,
+                    Title = title,
+                    Location = location,
+                    Description = description,
+                    HtmlLink = htmlLink,
+                    Start = startLocal,
+                    End = endLocal,
+                    IsAllDay = isAllDay,
+                    LeadMinutes = -1,
+                    RecurrenceText = recurrence,
+                    SoundFilePath = calendarSound,
+                    ReminderTime = DateTime.MaxValue,
+                });
+                continue;
+            }
+
+            foreach (var lead in leads)
+            {
+                // All-day: ignore sub-day precision. "7 hours before" on a date without a time
+                // makes no sense — round down to whole days.
+                int effectiveLead = isAllDay ? (lead / 1440) * 1440 : lead;
+
+                results.Add(new ReminderItem
+                {
+                    Key = $"{uid}|{startLocal:o}|{lead}",
+                    Uid = uid,
+                    CalendarId = calendarId,
+                    CalendarName = calendarName,
+                    Title = title,
+                    Location = location,
+                    Description = description,
+                    HtmlLink = htmlLink,
+                    Start = startLocal,
+                    End = endLocal,
+                    IsAllDay = isAllDay,
+                    LeadMinutes = effectiveLead,
+                    RecurrenceText = recurrence,
+                    SoundFilePath = calendarSound,
+                    ReminderTime = anchor.AddMinutes(-effectiveLead),
+                });
+            }
         }
         return results;
     }
 
-    private int RestLeadMinutesFor(JsonElement ev)
+    private static bool LooksLikeBirthday(string title)
     {
-        if (_settings.UseEventAlarms &&
-            ev.TryGetProperty("reminders", out var rem) &&
-            rem.TryGetProperty("overrides", out var overrides) &&
-            overrides.ValueKind == JsonValueKind.Array && overrides.GetArrayLength() > 0)
-        {
-            int? maxLead = null;
-            foreach (var o in overrides.EnumerateArray())
-                if (o.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var mins) && mins >= 0)
-                    maxLead = maxLead.HasValue ? Math.Max(maxLead.Value, mins) : mins;
-            if (maxLead.HasValue) return maxLead.Value;
-        }
-        return Math.Max(0, _settings.DefaultReminderMinutes);
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        string[] markers = { "cumpleaños", "cumpleanos", "birthday", "🎂" };
+        return markers.Any(m => title.Contains(m, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task<List<string>> GetRestCalendarIdsAsync(string token, CancellationToken ct)
+    private static string RestRecurrenceText(JsonElement ev)
     {
-        var ids = new List<string>();
+        if (!ev.TryGetProperty("recurrence", out var rec) || rec.ValueKind != JsonValueKind.Array) return "";
+
+        foreach (var r in rec.EnumerateArray())
+        {
+            var s = r.GetString();
+            if (s == null) continue;
+            if (s.StartsWith("RRULE:", StringComparison.OrdinalIgnoreCase))
+                return ReminderItem.DescribeRRule(s.Substring(6));
+        }
+        return "";
+    }
+
+    private List<int> RestLeadMinutesList(string uid, JsonElement ev, List<int> calendarDefaults)
+    {
+        if (!string.IsNullOrEmpty(uid))
+        {
+            if (_settings.EventsWithNoReminders.Contains(uid))
+                return new List<int>();
+            if (_settings.EventReminders.TryGetValue(uid, out var custom))
+                return custom.OrderByDescending(m => m).Distinct().ToList();
+        }
+
+        if (_settings.UseEventAlarms && ev.TryGetProperty("reminders", out var rem))
+        {
+            if (rem.TryGetProperty("overrides", out var overrides) &&
+                overrides.ValueKind == JsonValueKind.Array &&
+                overrides.GetArrayLength() > 0)
+            {
+                var leads = new List<int>();
+                foreach (var o in overrides.EnumerateArray())
+                    if (o.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var mins) && mins >= 0)
+                        leads.Add(mins);
+                if (leads.Count > 0) return leads.OrderByDescending(m => m).Distinct().ToList();
+            }
+
+            bool useDefault = !rem.TryGetProperty("useDefault", out var ud) || ud.GetBoolean();
+            if (useDefault && calendarDefaults.Count > 0)
+                return calendarDefaults.OrderByDescending(m => m).Distinct().ToList();
+        }
+
+        return new List<int> { Math.Max(0, _settings.DefaultReminderMinutes) };
+    }
+
+    private async Task<List<(string Id, string Name, List<int> DefaultLeads)>> GetRestCalendarsAsync(CancellationToken ct)
+    {
+        var list = new List<(string, string, List<int>)>();
+        var token = await _oauth.GetAccessTokenAsync(ct);
+
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,
@@ -145,17 +311,30 @@ public class CalendarService
             {
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
                 if (doc.RootElement.TryGetProperty("items", out var items))
+                {
                     foreach (var c in items.EnumerateArray())
                     {
                         bool selected = !c.TryGetProperty("selected", out var sel) || sel.GetBoolean();
-                        if (selected && c.TryGetProperty("id", out var id) && id.GetString() is { Length: > 0 } s)
-                            ids.Add(s);
+                        if (!selected) continue;
+
+                        var id = c.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+                        if (string.IsNullOrEmpty(id)) continue;
+                        var name = c.TryGetProperty("summary", out var nm) ? nm.GetString() ?? id : id;
+
+                        var defaults = new List<int>();
+                        if (c.TryGetProperty("defaultReminders", out var dr) && dr.ValueKind == JsonValueKind.Array)
+                            foreach (var r in dr.EnumerateArray())
+                                if (r.TryGetProperty("minutes", out var m) && m.TryGetInt32(out var mins) && mins >= 0)
+                                    defaults.Add(mins);
+
+                        list.Add((id, name, defaults.OrderByDescending(x => x).Distinct().ToList()));
                     }
+                }
             }
         }
-        catch { /* fall through */ }
-        if (ids.Count == 0) ids.Add("primary");
-        return ids;
+        catch { }
+        if (list.Count == 0) list.Add(("primary", "Primary", new List<int>()));
+        return list;
     }
 
     private void RememberAccount(string calendarId)
@@ -163,7 +342,7 @@ public class CalendarService
         if (!string.IsNullOrEmpty(calendarId) && calendarId != "primary" && _settings.AccountEmail != calendarId)
         {
             _settings.AccountEmail = calendarId;
-            try { _settings.Save(); } catch { /* non-fatal */ }
+            try { _settings.Save(); } catch { }
         }
     }
 
@@ -172,80 +351,164 @@ public class CalendarService
 
     private static string Rfc3339(DateTime utc) => utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
-    /// <summary>Expand a set of single-event VCALENDAR strings into reminders. Testable in isolation.</summary>
     public List<ReminderItem> ParseVCalendars(
-        IEnumerable<string> vcalendars, DateTime now, int lookaheadHours = 26, string calendarId = "")
+        IEnumerable<string> vcalendars, DateTime now, int lookaheadHours = 26,
+        string calendarId = "", string calendarName = "")
     {
         var windowStart = now.AddHours(-2);
         var windowEnd = now.AddHours(lookaheadHours);
         var results = new List<ReminderItem>();
         var seen = new HashSet<string>();
+        var calendarSound = _settings.CalendarSoundOrEmpty(calendarId);
 
         foreach (var text in vcalendars)
         {
             Calendar calendar;
             try { calendar = Calendar.Load(text); }
-            catch { continue; }
+            catch (Exception ex) { Log.Exception($"ParseVCalendars.Load({calendarName})", ex); continue; }
 
             foreach (var ev in calendar.Events)
             {
                 if (ev.Start == null) continue;
-                if (!ev.Start.HasTime) continue; // skip all-day events
+
+                bool isAllDay = !ev.Start.HasTime;
+                var title = string.IsNullOrWhiteSpace(ev.Summary) ? "(No title)" : ev.Summary.Trim();
+
+                if (isAllDay && _settings.HideBirthdays && LooksLikeBirthday(title))
+                {
+                    Log.Write($"CalDAV: skip birthday event '{title}' in '{calendarName}'.");
+                    continue;
+                }
 
                 IEnumerable<Occurrence> occurrences;
                 try { occurrences = ev.GetOccurrences(windowStart, windowEnd); }
-                catch { continue; }
+                catch (Exception ex) { Log.Exception($"ParseVCalendars.Occurrences({ev.Uid})", ex); continue; }
 
-                int leadMinutes = LeadMinutesFor(ev);
+                var leads = LeadMinutesListFor(ev.Uid ?? "", ev);
+                var uid = ev.Uid ?? "";
+                var location = ev.Location?.Trim() ?? "";
+                var description = ev.Description?.Trim() ?? "";
+                var recurrence = DescribeCaldavRecurrence(ev);
 
                 foreach (var occ in occurrences)
                 {
-                    // Convert via UTC to the machine's local zone. AsSystemLocal does NOT convert
-                    // from the event's own time zone, so it would show the source wall-clock.
-                    DateTime start = occ.Period.StartTime.AsUtc.ToLocalTime();
-                    DateTime end = occ.Period.EndTime?.AsUtc.ToLocalTime() ?? start;
+                    DateTime start, end, anchor;
+
+                    if (isAllDay)
+                    {
+                        var raw = occ.Period.StartTime.Value;
+                        start = new DateTime(raw.Year, raw.Month, raw.Day, 0, 0, 0, DateTimeKind.Local);
+
+                        var rawEnd = occ.Period.EndTime?.Value ?? raw.AddDays(1);
+                        end = new DateTime(rawEnd.Year, rawEnd.Month, rawEnd.Day, 0, 0, 0, DateTimeKind.Local);
+                        if (end <= start) end = start.AddDays(1);
+
+                        anchor = start.AddHours(_settings.AllDayAnchorHour);
+                    }
+                    else
+                    {
+                        start = occ.Period.StartTime.AsUtc.ToLocalTime();
+                        end = occ.Period.EndTime?.AsUtc.ToLocalTime() ?? start;
+                        anchor = start;
+                    }
+
                     if (end < now) continue;
 
-                    var key = $"{ev.Uid}|{start:o}";
-                    if (!seen.Add(key)) continue; // de-dupe across calendar-data entries
-
-                    results.Add(new ReminderItem
+                    if (leads.Count == 0)
                     {
-                        Key = key,
-                        Title = string.IsNullOrWhiteSpace(ev.Summary) ? "(No title)" : ev.Summary.Trim(),
-                        Location = ev.Location?.Trim() ?? "",
-                        Description = ev.Description?.Trim() ?? "",
-                        Uid = ev.Uid ?? "",
-                        CalendarId = calendarId,
-                        Start = start,
-                        End = end,
-                        ReminderTime = start.AddMinutes(-leadMinutes),
-                    });
+                        var sentinelKey = $"{uid}|{start:o}|-1";
+                        if (!seen.Add(sentinelKey)) continue;
+
+                        results.Add(new ReminderItem
+                        {
+                            Key = sentinelKey,
+                            Uid = uid,
+                            CalendarId = calendarId,
+                            CalendarName = calendarName,
+                            Title = title,
+                            Location = location,
+                            Description = description,
+                            Start = start,
+                            End = end,
+                            IsAllDay = isAllDay,
+                            LeadMinutes = -1,
+                            RecurrenceText = recurrence,
+                            SoundFilePath = calendarSound,
+                            ReminderTime = DateTime.MaxValue,
+                        });
+                        continue;
+                    }
+
+                    foreach (var lead in leads)
+                    {
+                        var key = $"{uid}|{start:o}|{lead}";
+                        if (!seen.Add(key)) continue;
+
+                        // All-day: ignore sub-day precision.
+                        int effectiveLead = isAllDay ? (lead / 1440) * 1440 : lead;
+
+                        results.Add(new ReminderItem
+                        {
+                            Key = key,
+                            Uid = uid,
+                            CalendarId = calendarId,
+                            CalendarName = calendarName,
+                            Title = title,
+                            Location = location,
+                            Description = description,
+                            Start = start,
+                            End = end,
+                            IsAllDay = isAllDay,
+                            LeadMinutes = effectiveLead,
+                            RecurrenceText = recurrence,
+                            SoundFilePath = calendarSound,
+                            ReminderTime = anchor.AddMinutes(-effectiveLead),
+                        });
+                    }
                 }
             }
         }
-
         return results;
     }
 
-    /// <summary>Minutes before start: from the event's earliest alarm, else the configured default.</summary>
-    private int LeadMinutesFor(CalendarEvent ev)
+    private static string DescribeCaldavRecurrence(CalendarEvent ev)
     {
+        try
+        {
+            if (ev.RecurrenceRules == null || ev.RecurrenceRules.Count == 0) return "";
+            var r = ev.RecurrenceRules[0];
+            var freq = r.Frequency.ToString().ToUpperInvariant();
+            int interval = r.Interval > 0 ? r.Interval : 1;
+            return ReminderItem.DescribeRRule($"FREQ={freq};INTERVAL={interval}");
+        }
+        catch { return "Repeats"; }
+    }
+
+    private List<int> LeadMinutesListFor(string uid, CalendarEvent ev)
+    {
+        if (!string.IsNullOrEmpty(uid))
+        {
+            if (_settings.EventsWithNoReminders.Contains(uid))
+                return new List<int>();
+            if (_settings.EventReminders.TryGetValue(uid, out var custom))
+                return custom.OrderByDescending(m => m).Distinct().ToList();
+        }
+
         if (_settings.UseEventAlarms && ev.Alarms is { Count: > 0 })
         {
-            int? maxLead = null;
+            var leads = new List<int>();
             foreach (var alarm in ev.Alarms)
             {
                 var dur = alarm.Trigger?.Duration;
                 if (dur.HasValue)
                 {
-                    int lead = (int)Math.Round(-dur.Value.TotalMinutes); // pre-start triggers are negative
-                    if (lead >= 0)
-                        maxLead = maxLead.HasValue ? Math.Max(maxLead.Value, lead) : lead;
+                    int lead = (int)Math.Round(-dur.Value.TotalMinutes);
+                    if (lead >= 0) leads.Add(lead);
                 }
             }
-            if (maxLead.HasValue) return maxLead.Value;
+            if (leads.Count > 0) return leads.OrderByDescending(m => m).Distinct().ToList();
         }
-        return Math.Max(0, _settings.DefaultReminderMinutes);
+
+        return new List<int> { Math.Max(0, _settings.DefaultReminderMinutes) };
     }
 }

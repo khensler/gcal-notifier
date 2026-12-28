@@ -6,7 +6,8 @@ namespace GmailCalendarNotifier;
 
 /// <summary>
 /// Minimal Google CalDAV client (the same API Thunderbird uses). Discovers the user's
-/// calendar id via the principal, and pulls events in a time window as raw iCal text.
+/// principal, resolves the calendar-home-set, and pulls events in a time window as raw
+/// iCal text.
 /// </summary>
 public static class CaldavClient
 {
@@ -24,6 +25,107 @@ public static class CaldavClient
     /// </summary>
     public static async Task<string> GetPrimaryCalendarIdAsync(string token, CancellationToken ct = default)
     {
+        var principalPath = await GetPrincipalPathAsync(token, ct);
+
+        // principalPath looks like: /caldav/v2/{url-encoded-id}/user
+        var segments = principalPath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        int caldavIdx = Array.IndexOf(segments, "caldav");
+        if (caldavIdx < 0 || caldavIdx + 2 >= segments.Length)
+            throw new InvalidOperationException($"CalDAV: unexpected principal href '{principalPath}'.");
+
+        var id = Uri.UnescapeDataString(segments[caldavIdx + 2]);
+        if (string.IsNullOrEmpty(id))
+            throw new InvalidOperationException("CalDAV: principal href had no calendar id.");
+        return id;
+    }
+
+    /// <summary>
+    /// Discover every calendar collection the signed-in user has access to.
+    /// Returns (calendarId, displayName) pairs. Falls back to the primary calendar
+    /// alone if discovery fails for any reason.
+    /// </summary>
+    public static async Task<List<(string Id, string DisplayName)>> ListCalendarsAsync(
+        string token, CancellationToken ct = default)
+    {
+        var calendars = new List<(string Id, string DisplayName)>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            // 1) Principal → 2) calendar-home-set
+            var homeSetPath = await GetCalendarHomeSetPathAsync(token, ct);
+            if (string.IsNullOrEmpty(homeSetPath))
+                throw new InvalidOperationException("CalDAV: calendar-home-set was empty.");
+
+            // 3) PROPFIND Depth:1 on the home set → the actual calendar collections.
+            const string body =
+                "<d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">" +
+                "<d:prop><d:resourcetype/><d:displayname/></d:prop></d:propfind>";
+
+            var url = "https://apidata.googleusercontent.com" +
+                      (homeSetPath.StartsWith('/') ? homeSetPath : "/" + homeSetPath);
+
+            var xml = await SendAsync(Propfind, url, token, body, depth: 1, ct);
+            var doc = XDocument.Parse(xml);
+
+            foreach (var response in doc.Descendants(D + "response"))
+            {
+                var rawHref = response.Element(D + "href")?.Value ?? "";
+
+                var prop = response.Elements(D + "propstat")
+                    .Where(ps => (ps.Element(D + "status")?.Value ?? "").Contains(" 200 "))
+                    .Select(ps => ps.Element(D + "prop"))
+                    .FirstOrDefault(p => p != null);
+
+                var resType = prop?.Element(D + "resourcetype");
+                if (resType?.Element(C + "calendar") == null) continue;
+
+                // Reduce absolute URL or path to a path.
+                string path = rawHref;
+                if (Uri.TryCreate(rawHref, UriKind.Absolute, out var abs))
+                    path = abs.AbsolutePath;
+
+                // The calendar id is the segment right before /events or the last segment.
+                var segments = path.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+                int caldavIdx = Array.IndexOf(segments, "caldav");
+                if (caldavIdx < 0 || caldavIdx + 2 >= segments.Length) continue;
+
+                var id = Uri.UnescapeDataString(segments[caldavIdx + 2]);
+                if (string.IsNullOrEmpty(id) || !seenIds.Add(id)) continue;
+
+                var name = prop?.Element(D + "displayname")?.Value;
+                calendars.Add((id, string.IsNullOrWhiteSpace(name) ? id : name));
+                Log.Write($"CalDAV: calendar discovered id='{id}' name='{name}'");
+            }
+
+            Log.Write($"CalDAV: discovered {calendars.Count} calendar(s).");
+        }
+        catch (Exception ex)
+        {
+            Log.Exception("CaldavClient.ListCalendars", ex);
+        }
+
+        // Fallback: if discovery returned nothing, use only the primary calendar.
+        if (calendars.Count == 0)
+        {
+            try
+            {
+                var primaryId = await GetPrimaryCalendarIdAsync(token, ct);
+                calendars.Add((primaryId, primaryId));
+                Log.Write($"CalDAV: discovery empty — falling back to primary calendar only (id='{primaryId}').");
+            }
+            catch (Exception ex)
+            {
+                Log.Exception("CaldavClient.ListCalendars.Fallback", ex);
+            }
+        }
+
+        return calendars;
+    }
+
+    /// <summary>PROPFIND /caldav/v2/ for current-user-principal; returns its href path.</summary>
+    private static async Task<string> GetPrincipalPathAsync(string token, CancellationToken ct)
+    {
         const string body =
             "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:current-user-principal/></d:prop></d:propfind>";
 
@@ -35,14 +137,29 @@ public static class CaldavClient
         if (string.IsNullOrEmpty(href))
             throw new InvalidOperationException("CalDAV: could not find current-user-principal.");
 
-        // href looks like: /caldav/v2/{url-encoded-id}/user
-        var parts = href.Trim('/').Split('/');
-        // ["caldav","v2","{id}","user"]
-        var idPart = parts.Length >= 3 ? parts[2] : "";
-        var id = Uri.UnescapeDataString(idPart);
-        if (string.IsNullOrEmpty(id))
-            throw new InvalidOperationException("CalDAV: principal href had no calendar id.");
-        return id;
+        return href;
+    }
+
+    /// <summary>PROPFIND the principal for calendar-home-set; returns its href path.</summary>
+    private static async Task<string> GetCalendarHomeSetPathAsync(string token, CancellationToken ct)
+    {
+        var principalPath = await GetPrincipalPathAsync(token, ct);
+
+        var url = "https://apidata.googleusercontent.com" +
+                  (principalPath.StartsWith('/') ? principalPath : "/" + principalPath);
+
+        const string body =
+            "<d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">" +
+            "<d:prop><c:calendar-home-set/></d:prop></d:propfind>";
+
+        var xml = await SendAsync(Propfind, url, token, body, depth: 0, ct);
+        var doc = XDocument.Parse(xml);
+
+        var href = doc.Descendants(C + "calendar-home-set")
+            .Elements(D + "href").FirstOrDefault()?.Value;
+
+        Log.Write($"CalDAV: calendar-home-set = '{href}'");
+        return href ?? "";
     }
 
     /// <summary>

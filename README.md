@@ -24,6 +24,8 @@ so simple `.ics` subscriptions don't work).
   event has a Meet/Zoom/Teams URL (in the location or description).
 - 🔁 Recurring events handled correctly.
 - 🚀 Optional launch at Windows startup.
+- 🌗 Modern Windows 11–style interface with **light, dark, or follow-Windows** themes
+  (switches live), a themed tray menu, and a proper app icon.
 - 🔒 Two sign-in methods: a built-in client (no setup) or your own Google OAuth client.
 
 ## Requirements
@@ -115,6 +117,16 @@ The app runs from the **system tray**. Right-click the tray icon for:
 - **Refresh now** — re-sync with Google immediately.
 - **Settings…** — sign in/out and change options.
 - **Exit**.
+
+### Appearance
+
+Open **Settings → Appearance** and pick **System** (follows the Windows "app mode", and
+updates live if you change it), **Light**, or **Dark**. The choice is previewed instantly and
+saved with **Save**. It applies to every window, the title bars, the tray menu and dialogs.
+(The native file-picker used by *Browse…* is drawn by Windows and keeps the system style.)
+
+Theme colors live in `Themes/Light.xaml` and `Themes/Dark.xaml`; control styles in
+`Themes/Controls.xaml`.
 
 ### Reminder window
 

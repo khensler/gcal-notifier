@@ -1,90 +1,329 @@
 <Window x:Class="GmailCalendarNotifier.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindow}"
         Title="Gmail Calendar Notifier — Settings"
-        Width="560" SizeToContent="Height"
+        Width="760" Height="780"
+        MinWidth="640" MinHeight="440"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="NoResize"
-        Background="#FFF3F3F3"
-        FontFamily="Segoe UI">
-    <StackPanel Margin="18">
+        ResizeMode="CanResize">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
 
-        <TextBlock Text="Google account" FontWeight="SemiBold" Margin="0,0,0,6"/>
-        <Border Background="White" BorderBrush="#FFD0D0D0" BorderThickness="1" CornerRadius="3" Padding="12">
+    <Grid Margin="24,16,24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ============================ -->
+        <!-- Contenido (con scroll)       -->
+        <!-- ============================ -->
+        <ScrollViewer Grid.Row="0"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0,0,10,0">
+            <StackPanel>
+
+                <!-- Cuenta de Google -->
+                <TextBlock Text="Google account" Style="{StaticResource SectionHeader}" Margin="4,4,0,8"/>
+                <Border Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock x:Name="AccountText" Text="Not signed in" FontWeight="SemiBold"/>
+                            <TextBlock Text="Uses the same OAuth sign-in as Thunderbird — no Google Cloud setup needed."
+                                       Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="SignInButton" Content="Sign in with Google"
+                                    Style="{StaticResource AccentButton}"
+                                    Padding="16,0" Margin="12,0,0,0" Click="SignIn_Click"/>
+                            <Button x:Name="SignOutButton" Content="Sign out"
+                                    Padding="14,0" Margin="8,0,0,0" Click="SignOut_Click"
+                                    Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Método de inicio de sesión -->
+                <TextBlock Text="Sign-in method" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <RadioButton x:Name="BuiltInRadio" GroupName="OAuthMode"
+                                     Content="Built-in client (like Thunderbird — no setup)"
+                                     Checked="OAuthMode_Changed" Margin="0,0,0,8"/>
+                        <RadioButton x:Name="CustomRadio" GroupName="OAuthMode"
+                                     Content="My own Google OAuth client (advanced)"
+                                     Checked="OAuthMode_Changed"/>
+                        <StackPanel x:Name="CustomFields" Margin="26,12,0,0">
+                            <TextBlock Text="Client ID" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="ClientIdBox" Margin="0,0,0,10"/>
+                            <TextBlock Text="Client secret" Style="{StaticResource Caption}" Margin="0,0,0,4"/>
+                            <TextBox x:Name="ClientSecretBox"/>
+                            <TextBlock Style="{StaticResource Caption}" Margin="0,10,0,0">
+                                Create a "Desktop app" OAuth client in Google Cloud Console with the Google
+                                Calendar API enabled, then paste its Client ID and secret here. This mode reads
+                                your calendar via the standard REST API.
+                            </TextBlock>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Apariencia -->
+                <TextBlock Text="Appearance" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="Theme" FontWeight="SemiBold"/>
+                            <TextBlock Text="Follow Windows, or force light or dark. The change is previewed instantly and kept when you press Save."
+                                       Style="{StaticResource Caption}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Border Grid.Column="1" VerticalAlignment="Center"
+                                Background="{DynamicResource SurfaceAltBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="3">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="ThemeSystemRadio" GroupName="Theme" Content="System" Tag="System"
+                                             Style="{StaticResource SegmentRadio}" Checked="Theme_Checked"/>
+                                <RadioButton x:Name="ThemeLightRadio" GroupName="Theme" Content="Light" Tag="Light"
+                                             Style="{StaticResource SegmentRadio}" Checked="Theme_Checked" Margin="2,0,0,0"/>
+                                <RadioButton x:Name="ThemeDarkRadio" GroupName="Theme" Content="Dark" Tag="Dark"
+                                             Style="{StaticResource SegmentRadio}" Checked="Theme_Checked" Margin="2,0,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Recordatorios -->
+                <TextBlock Text="Reminders" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Text="Default reminder (minutes before)" Margin="0,0,0,6"/>
+                                <TextBox x:Name="ReminderBox"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                <TextBlock Text="Check calendar every (minutes)" Margin="0,0,0,6"/>
+                                <TextBox x:Name="PollBox"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <CheckBox x:Name="UseAlarmsCheck" Content="Use each event's own reminder time when set"
+                                  Margin="0,16,0,10"/>
+
+                        <CheckBox x:Name="HideBirthdaysCheck" Content="Hide birthday events"
+                                  ToolTip="All-day events whose title contains &quot;Cumpleaños&quot; or &quot;Birthday&quot; will not appear. Turn off to show them."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Sonido -->
+                <TextBlock Text="Sound" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <CheckBox x:Name="SoundCheck" Content="Play a sound when a reminder pops"/>
+
+                        <Grid Margin="26,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="SoundPathBox" Grid.Column="0"
+                                     ToolTip="Leave empty to use the default Windows notification sound."/>
+                            <Button x:Name="BrowseSoundButton" Grid.Column="1" Content="Browse…"
+                                    Padding="14,0" Margin="8,0,0,0" Click="BrowseSound_Click"/>
+                            <Button x:Name="TestSoundButton" Grid.Column="2" Content="Test"
+                                    Padding="14,0" Margin="8,0,0,0" MinWidth="60" Click="TestSound_Click"/>
+                            <Button x:Name="ClearSoundButton" Grid.Column="3" Content="✕"
+                                    Style="{StaticResource IconButton}" Margin="4,0,0,0"
+                                    Click="ClearSound_Click" ToolTip="Clear the app-level sound"/>
+                        </Grid>
+
+                        <TextBlock Margin="26,8,0,0" Style="{StaticResource Caption}">
+                            Leave empty for the default Windows notification sound.
+                            Supported: .mp3, .wav, .wma, .m4a, .aac.
+                        </TextBlock>
+
+                        <CheckBox x:Name="SoundLoopCheck" Content="Loop the app-level sound"
+                                  Margin="26,12,0,0"
+                                  ToolTip="Loop the app-level file until you Snooze or Dismiss. Each calendar has its own Loop flag."/>
+
+                        <CheckBox x:Name="AllDevicesCheck"
+                                  Content="Also play through the PC speakers (all output devices)"
+                                  Margin="26,10,0,0"
+                                  ToolTip="When checked, the reminder sound plays simultaneously through every active output device — for example headphones AND the PC's built-in speakers — so you'll hear the alarm even if the headphones aren't on your ears. When unchecked, sound plays only through the current default device (headphones if connected)."/>
+
+                        <CheckBox x:Name="RaiseVolumeCheck"
+                                  Content="Raise the volume if it's low when a reminder plays"
+                                  Margin="26,10,0,0"
+                                  Checked="RaiseVolumeCheck_Changed"
+                                  Unchecked="RaiseVolumeCheck_Changed"
+                                  ToolTip="When checked, if the system volume is below the level set below, the app raises it right before playing the reminder sound. Volumes already at or above that level are left alone."/>
+
+                        <StackPanel x:Name="VolumePercentPanel" Orientation="Horizontal" Margin="52,8,0,0">
+                            <TextBlock Text="Minimum volume:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="VolumePercentBox" Width="64"
+                                     TextAlignment="Center" Text="60"
+                                     PreviewTextInput="VolumePercentBox_PreviewTextInput"/>
+                            <TextBlock Text="%" VerticalAlignment="Center" Margin="8,0,0,0"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- General -->
+                <TextBlock Text="General" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <CheckBox x:Name="StartupCheck" Content="Start automatically when Windows starts"/>
+                </Border>
+
+                <!-- Calendarios -->
+                <TextBlock Text="Calendars to watch" Style="{StaticResource SectionHeader}"/>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CalendarStatus" Grid.Column="0"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource Caption}"
+                                       Visibility="Collapsed"/>
+                            <Button x:Name="ReloadCalendarsButton" Grid.Column="1" Content="Reload"
+                                    Padding="14,0" Margin="12,0,0,0" Click="ReloadCalendars_Click"
+                                    ToolTip="Re-fetch the calendar list from Google"
+                                    VerticalAlignment="Top"/>
+                        </Grid>
+
+                        <ScrollViewer x:Name="CalendarScroll" Margin="0,10,0,0"
+                                      VerticalScrollBarVisibility="Auto"
+                                      Visibility="Collapsed">
+                            <ItemsControl x:Name="CalendarItems">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Nombre del calendario -->
+                                            <CheckBox Grid.Column="0"
+                                                      IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch"
+                                                      VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="NoWrap"/>
+                                                <CheckBox.ToolTip>
+                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                                                </CheckBox.ToolTip>
+                                            </CheckBox>
+
+                                            <!-- Botón del sonido + ✕ pegados -->
+                                            <Button Grid.Column="1"
+                                                    Style="{StaticResource ChipButton}"
+                                                    Margin="8,0,0,0"
+                                                    MaxWidth="180"
+                                                    Click="CalendarSound_Click"
+                                                    Tag="{Binding}"
+                                                    HorizontalContentAlignment="Left"
+                                                    ToolTip="{Binding SoundTooltip}">
+                                                <TextBlock Text="{Binding SoundLabel}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="NoWrap"/>
+                                            </Button>
+
+                                            <Button Grid.Column="2"
+                                                    Content="✕"
+                                                    Style="{StaticResource IconButton}"
+                                                    MinWidth="26" MinHeight="26"
+                                                    Margin="2,0,0,0"
+                                                    Click="CalendarSoundClear_Click"
+                                                    Tag="{Binding}"
+                                                    ToolTip="Clear this calendar's custom sound"
+                                                    Visibility="{Binding SoundSet, Converter={StaticResource BoolToVis}}"/>
+
+                                            <!-- Test/Stop -->
+                                            <Button Grid.Column="3"
+                                                    Content="{Binding TestLabel}"
+                                                    Style="{StaticResource ChipButton}"
+                                                    Margin="10,0,0,0" MinWidth="56"
+                                                    Click="CalendarTest_Click"
+                                                    Tag="{Binding}"
+                                                    ToolTip="Preview this calendar's sound"/>
+
+                                            <!-- Loop por calendario -->
+                                            <CheckBox Grid.Column="4"
+                                                      Content="Loop"
+                                                      IsChecked="{Binding SoundLoop, Mode=TwoWay}"
+                                                      VerticalAlignment="Center" Margin="12,0,0,0"
+                                                      ToolTip="Repeat this calendar's sound until you Snooze or Dismiss."/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+
+                <TextBox x:Name="StatusLabel" Foreground="{DynamicResource DangerBrush}"
+                         TextWrapping="Wrap" Margin="4,16,0,10"
+                         IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                         MinHeight="0" Padding="0"
+                         MaxHeight="90" VerticalScrollBarVisibility="Auto"
+                         Visibility="Collapsed"/>
+
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ============================ -->
+        <!-- Barra de botones (fija)      -->
+        <!-- ============================ -->
+        <Border Grid.Row="1"
+                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0"
+                Padding="0,14,0,0" Margin="0,12,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <TextBlock x:Name="AccountText" Text="Not signed in" FontWeight="SemiBold"/>
-                    <TextBlock Text="Uses the same OAuth sign-in as Thunderbird — no Google Cloud setup needed."
-                               Foreground="#FF666666" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="SignInButton" Content="Sign in with Google" Height="30"
-                            Padding="14,0" Margin="8,0,0,0" Click="SignIn_Click"/>
-                    <Button x:Name="SignOutButton" Content="Sign out" Height="30"
-                            Padding="12,0" Margin="8,0,0,0" Click="SignOut_Click" Visibility="Collapsed"/>
+
+                <Button x:Name="LogButton" Grid.Column="0" Content="Open log"
+                        Height="34" Padding="14,0" Click="Log_Click"/>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="TestButton" Content="Test connection"
+                            Height="34" Padding="16,0" Margin="0,0,8,0" Click="Test_Click"/>
+                    <Button x:Name="CancelButton" Content="Close"
+                            Height="34" Padding="16,0" Margin="0,0,8,0"
+                            Click="Cancel_Click" IsCancel="True"/>
+                    <Button x:Name="SaveButton" Content="Save"
+                            Style="{StaticResource AccentButton}"
+                            Height="34" MinWidth="92" Padding="22,0"
+                            Click="Save_Click" IsDefault="True"/>
                 </StackPanel>
             </Grid>
         </Border>
-
-        <TextBlock Text="Sign-in method" FontWeight="SemiBold" Margin="0,16,0,6"/>
-        <Border Background="White" BorderBrush="#FFD0D0D0" BorderThickness="1" CornerRadius="3" Padding="12">
-            <StackPanel>
-                <RadioButton x:Name="BuiltInRadio" GroupName="OAuthMode" Content="Built-in client (like Thunderbird — no setup)"
-                             Checked="OAuthMode_Changed" Margin="0,0,0,4"/>
-                <RadioButton x:Name="CustomRadio" GroupName="OAuthMode" Content="My own Google OAuth client (advanced)"
-                             Checked="OAuthMode_Changed"/>
-                <StackPanel x:Name="CustomFields" Margin="20,8,0,0">
-                    <TextBlock Text="Client ID" FontSize="11" Foreground="#FF666666" Margin="0,0,0,2"/>
-                    <TextBox x:Name="ClientIdBox" Height="24" VerticalContentAlignment="Center" Margin="0,0,0,6"/>
-                    <TextBlock Text="Client secret" FontSize="11" Foreground="#FF666666" Margin="0,0,0,2"/>
-                    <TextBox x:Name="ClientSecretBox" Height="24" VerticalContentAlignment="Center"/>
-                    <TextBlock TextWrapping="Wrap" Foreground="#FF666666" FontSize="11" Margin="0,6,0,0">
-                        Create a "Desktop app" OAuth client in Google Cloud Console with the Google
-                        Calendar API enabled, then paste its Client ID and secret here. This mode reads
-                        your calendar via the standard REST API.
-                    </TextBlock>
-                </StackPanel>
-            </StackPanel>
-        </Border>
-
-        <Grid Margin="0,16,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                <TextBlock Text="Default reminder (minutes before)" Margin="0,0,0,4"/>
-                <TextBox x:Name="ReminderBox" Height="26" VerticalContentAlignment="Center"/>
-            </StackPanel>
-            <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                <TextBlock Text="Check calendar every (minutes)" Margin="0,0,0,4"/>
-                <TextBox x:Name="PollBox" Height="26" VerticalContentAlignment="Center"/>
-            </StackPanel>
-        </Grid>
-
-        <CheckBox x:Name="UseAlarmsCheck" Content="Use each event's own reminder time when set"
-                  Margin="0,14,0,6"/>
-        <CheckBox x:Name="SoundCheck" Content="Play a sound when a reminder pops" Margin="0,0,0,6"/>
-        <CheckBox x:Name="StartupCheck" Content="Start automatically when Windows starts" Margin="0,0,0,14"/>
-
-        <TextBox x:Name="StatusLabel" Foreground="#FFC0392B" TextWrapping="Wrap" Margin="0,0,0,10"
-                 IsReadOnly="True" BorderThickness="0" Background="Transparent"
-                 MaxHeight="90" VerticalScrollBarVisibility="Auto"
-                 Visibility="Collapsed"/>
-
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="LogButton" Content="Open log" Height="30" Padding="12,0"
-                    Margin="0,0,8,0" Click="Log_Click"/>
-            <Button x:Name="TestButton" Content="Test connection" Height="30" Padding="14,0"
-                    Margin="0,0,8,0" Click="Test_Click"/>
-            <Button x:Name="SaveButton" Content="Save" Height="30" Padding="22,0"
-                    Margin="0,0,8,0" Click="Save_Click" IsDefault="True"/>
-            <Button x:Name="CancelButton" Content="Close" Height="30" Padding="14,0"
-                    Click="Cancel_Click" IsCancel="True"/>
-        </StackPanel>
-    </StackPanel>
+    </Grid>
 </Window>

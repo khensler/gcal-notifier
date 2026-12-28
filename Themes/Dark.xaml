@@ -1,0 +1,31 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Paleta OSCURA (mismas claves que Light.xaml). -->
+
+    <SolidColorBrush x:Key="WindowBrush"          Color="#FF1C1D20"/>
+    <SolidColorBrush x:Key="SurfaceBrush"         Color="#FF26282C"/>
+    <SolidColorBrush x:Key="SurfaceAltBrush"      Color="#FF2E3035"/>
+    <SolidColorBrush x:Key="SurfaceHoverBrush"    Color="#FF383B42"/>
+    <SolidColorBrush x:Key="SurfacePressedBrush"  Color="#FF43474F"/>
+    <SolidColorBrush x:Key="InputBrush"           Color="#FF1F2023"/>
+
+    <SolidColorBrush x:Key="BorderSubtleBrush"    Color="#FF383B42"/>
+    <SolidColorBrush x:Key="BorderStrongBrush"    Color="#FF4A4E57"/>
+
+    <SolidColorBrush x:Key="TextBrush"            Color="#FFECEDEF"/>
+    <SolidColorBrush x:Key="TextSecondaryBrush"   Color="#FFA3A8B3"/>
+    <SolidColorBrush x:Key="TextDisabledBrush"    Color="#FF6B707A"/>
+
+    <SolidColorBrush x:Key="AccentBrush"          Color="#FF5AA2FF"/>
+    <SolidColorBrush x:Key="AccentHoverBrush"     Color="#FF7AB4FF"/>
+    <SolidColorBrush x:Key="AccentPressedBrush"   Color="#FF4A92EF"/>
+    <SolidColorBrush x:Key="AccentTextBrush"      Color="#FF0A1A33"/>
+    <SolidColorBrush x:Key="AccentSubtleBrush"    Color="#FF22364F"/>
+
+    <SolidColorBrush x:Key="DangerBrush"          Color="#FFFF7A7A"/>
+    <SolidColorBrush x:Key="SuccessBrush"         Color="#FF5BD08A"/>
+    <SolidColorBrush x:Key="WarningBrush"         Color="#FFF2B24D"/>
+
+    <SolidColorBrush x:Key="ScrollThumbBrush"      Color="#FF4A4E57"/>
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#FF656A75"/>
+</ResourceDictionary>

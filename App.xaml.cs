@@ -1,7 +1,5 @@
 using System.Windows;
-using System.Drawing;
 using WinForms = System.Windows.Forms;
-using MessageBox = System.Windows.MessageBox;
 
 namespace GmailCalendarNotifier;
 
@@ -9,17 +7,17 @@ public partial class App : System.Windows.Application
 {
     private System.Threading.Mutex? _singleInstance;
     private WinForms.NotifyIcon? _tray;
+    private TrayMenu? _trayMenu;
     private AppSettings _settings = new();
     private OAuthService? _oauth;
     private ReminderManager? _manager;
     private ReminderWindow? _reminderWindow;
+    private UpcomingWindow? _upcomingWindow;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        // Log any unhandled exception instead of silently crashing; keep the tray alive
-        // when it's safe to do so.
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Exception("DispatcherUnhandled", args.Exception);
@@ -29,24 +27,23 @@ public partial class App : System.Windows.Application
             Log.Exception("AppDomainUnhandled", args.ExceptionObject as Exception
                 ?? new Exception(args.ExceptionObject?.ToString() ?? "unknown"));
 
-        // Only one copy at a time.
+        // El tema se aplica antes de crear cualquier ventana (incluido el aviso de "ya está abierta").
+        _settings = AppSettings.Load();
+        ThemeManager.Initialize(_settings.Theme);
+
         _singleInstance = new System.Threading.Mutex(true, "GmailCalendarNotifier.SingleInstance", out bool isNew);
         if (!isNew)
         {
-            MessageBox.Show("Gmail Calendar Notifier is already running (see the system tray).",
-                "Already running", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageDialog.Show(null, "Gmail Calendar Notifier is already running (see the system tray).",
+                "Already running", MessageBoxImage.Information);
             Shutdown();
             return;
         }
 
-        // Keep running with no visible window; the tray icon is the app.
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-        _settings = AppSettings.Load();
         _oauth = new OAuthService(_settings);
 
-        // Reconcile the Windows "launch at login" entry with the setting on every launch, so the
-        // app registers (or unregisters) itself — and self-heals if the exe has moved.
         StartupManager.Apply(_settings.RunAtStartup);
 
         SetupTray();
@@ -64,7 +61,6 @@ public partial class App : System.Windows.Application
             if (_tray != null) _tray.Text = Truncate("Gmail Calendar Notifier\n" + status, 127);
         };
 
-        // First run: not signed in yet → open settings so the user can sign in.
         if (!_settings.IsSignedIn)
             ShowSettings();
 
@@ -73,50 +69,41 @@ public partial class App : System.Windows.Application
 
     private void SetupTray()
     {
+        _trayMenu = new TrayMenu(
+            showReminders: ShowReminders,
+            refresh: () => _manager?.RefreshNow(),
+            settings: () => ShowSettings(),
+            exit: ExitApp);
+
+        // El menú del tray sigue el tema (claro/oscuro/sistema) de la app.
+        ThemeManager.ThemeChanged += _trayMenu.ApplyTheme;
+
         _tray = new WinForms.NotifyIcon
         {
-            Icon = SystemIcons.Information,
+            Icon = Branding.LoadTrayIcon() ?? System.Drawing.SystemIcons.Information,
             Visible = true,
-            Text = "Gmail Calendar Notifier"
+            Text = "Gmail Calendar Notifier",
+            ContextMenuStrip = _trayMenu.Menu
         };
-
-        var menu = new WinForms.ContextMenuStrip();
-        menu.Items.Add("Show reminders", null, (_, _) => ShowReminders());
-        menu.Items.Add("Refresh now", null, (_, _) => _manager?.RefreshNow());
-        menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add("Exit", null, (_, _) => ExitApp());
-        _tray.ContextMenuStrip = menu;
 
         _tray.DoubleClick += (_, _) => ShowReminders();
     }
 
     private void ShowReminders()
     {
-        if (_reminderWindow == null || _manager == null) return;
+        if (_manager == null) return;
 
-        if (_manager.Active.Count > 0)
+        if (_upcomingWindow == null || !_upcomingWindow.IsLoaded)
         {
-            _reminderWindow.PopUp();
-            return;
+            _upcomingWindow = new UpcomingWindow(_manager);
+            _upcomingWindow.Closed += (_, _) => _upcomingWindow = null;
         }
 
-        // Nothing due yet — tell the user what's next and when it will pop.
-        var next = _manager.NextUpcoming();
-        string msg;
-        if (next == null)
-        {
-            msg = _manager.KnownCount == 0
-                ? "No upcoming events found in the next day."
-                : "No reminders are due yet.";
-        }
-        else
-        {
-            msg = $"Next: {next.Title} at {next.Start:t}.\n" +
-                  $"Reminder will pop at {next.ReminderTime:t}.";
-        }
-        _tray?.ShowBalloonTip(6000, "Gmail Calendar Notifier", msg, WinForms.ToolTipIcon.Info);
+        _upcomingWindow.Show();
+        if (_upcomingWindow.WindowState == WindowState.Minimized)
+            _upcomingWindow.WindowState = WindowState.Normal;
+        _upcomingWindow.Activate();
+        _upcomingWindow.Refresh();
     }
 
     private bool ShowSettings()
@@ -141,6 +128,7 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        if (_trayMenu != null) { ThemeManager.ThemeChanged -= _trayMenu.ApplyTheme; _trayMenu.Dispose(); }
         _singleInstance?.Dispose();
         base.OnExit(e);
     }
